@@ -1,5 +1,8 @@
-from pathlib import Path
+import sys
 import traceback
+from pathlib import Path
+
+import nest_asyncio
 import uvicorn
 
 from fastapi import FastAPI, Request
@@ -7,8 +10,13 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from backend import run_travel_agent
+
+# Python 3.14's C-backed asyncio.current_task is incompatible with nest_asyncio's task patch.
+if tuple(sys.version_info[:2]) < (3, 14):
+    nest_asyncio.apply()
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -61,7 +69,8 @@ async def travel_planner(request_data: TravelRequest):
                 }
             )
 
-        result = run_travel_agent(
+        result = await run_in_threadpool(
+            run_travel_agent,
             user_input=user_message,
             thread_id=request_data.thread_id
         )
