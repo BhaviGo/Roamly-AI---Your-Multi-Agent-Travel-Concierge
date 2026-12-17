@@ -78,7 +78,36 @@ def _normalize_mcp_result(result: Any) -> str:
         text_parts = []
         for item in result:
             if isinstance(item, dict) and "text" in item:
-                text_parts.append(str(item["text"]))
+                text = str(item["text"])
+                try:
+                    payload = json.loads(text)
+                except (json.JSONDecodeError, TypeError):
+                    text_parts.append(text)
+                    continue
+
+                search_results = payload.get("results")
+                if isinstance(search_results, list):
+                    compact_results = []
+                    for search_item in search_results[:5]:
+                        compact_results.append(
+                            {
+                                "title": search_item.get("title", ""),
+                                "url": search_item.get("url", ""),
+                                "content": str(search_item.get("content", ""))[:700],
+                            }
+                        )
+                    text_parts.append(
+                        json.dumps(
+                            {
+                                "query": payload.get("query", ""),
+                                "answer": payload.get("answer"),
+                                "results": compact_results,
+                            },
+                            ensure_ascii=False,
+                        )
+                    )
+                else:
+                    text_parts.append(text)
             else:
                 text_parts.append(json.dumps(item, ensure_ascii=False))
         return "\n".join(text_parts)

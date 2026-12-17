@@ -125,10 +125,66 @@ def _llm_text(system_prompt: str, user_prompt: str) -> str:
     response = _require_llm().invoke(
         [
             SystemMessage(content=system_prompt),
-            HumanMessage(content=user_prompt),
+            HumanMessage(content=_truncate_prompt(user_prompt, 6000)),
         ]
     )
     return str(response.content)
+
+
+def _truncate_prompt(value: Any, max_chars: int) -> str:
+    """Keep the most useful beginning and end of a large MCP/agent payload."""
+    text = value if isinstance(value, str) else str(value)
+    text = " ".join(text.split())
+    if len(text) <= max_chars:
+        return text
+
+    marker = "\n...[content trimmed to fit the model context]...\n"
+    available = max_chars - len(marker)
+    if available <= 0:
+        return text[:max_chars]
+
+    prefix = available * 3 // 5
+    suffix = available - prefix
+    return text[:prefix].rstrip() + marker + text[-suffix:].lstrip()
+
+
+def _compact_constraints(value: Any) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    except Exception:
+        return _truncate_prompt(value, 800)
+
+
+def _invoke_chat(
+    system_prompt: str,
+    user_prompt: str,
+    max_prompt_chars: int = 9000,
+) -> str:
+    """Invoke Groq with a prompt budget and a smaller retry for provider limits."""
+    prompt_limits = (max_prompt_chars, max_prompt_chars * 2 // 3, 3000)
+
+    for limit in prompt_limits:
+        try:
+            response = _require_llm().invoke(
+                [
+                    SystemMessage(content=system_prompt),
+                    HumanMessage(content=_truncate_prompt(user_prompt, limit)),
+                ]
+            )
+            return str(response.content)
+        except Exception as exc:
+            error_text = str(exc).lower()
+            is_prompt_limit_error = (
+                "413" in error_text
+                or "request too large" in error_text
+                or "tokens per minute" in error_text
+            )
+            if not is_prompt_limit_error:
+                raise
+
+    raise RuntimeError(
+        "The travel request remained too large after prompt reduction."
+    )
 
 
 def _json_from_llm(text: str) -> dict[str, Any]:
@@ -344,13 +400,11 @@ def flight_agent(state: TravelState):
             airline_data=str(airlines)[:3000],
         )
 
-        response = _require_llm().invoke(
-            [
-                SystemMessage(content="You are an expert travel flight planner."),
-                HumanMessage(content=prompt),
-            ]
+        flight_data = _invoke_chat(
+            "You are an expert travel flight planner.",
+            prompt,
+            max_prompt_chars=6000,
         )
-        flight_data = response.content
     except Exception as exc:
         flight_data = f"Flight information unavailable: {exc}"
 
@@ -459,19 +513,19 @@ def budget_agent(state: TravelState):
 Analyze whether this trip is realistic for the user's budget.
 
 User Query:
-{state['user_query']}
+{_truncate_prompt(state['user_query'], 1200)}
 
 Trip Constraints:
-{state.get('trip_constraints', {})}
+{_truncate_prompt(_compact_constraints(state.get('trip_constraints', {})), 800)}
 
 Flight Results:
-{state.get('flight_results', '')}
+{_truncate_prompt(state.get('flight_results', ''), 1400)}
 
 Hotel Results:
-{state.get('hotel_results', '')}
+{_truncate_prompt(state.get('hotel_results', ''), 2200)}
 
 Weather Results:
-{state.get('weather_results', '')}
+{_truncate_prompt(state.get('weather_results', ''), 1200)}
 
 Return:
 1. Estimated cost categories
@@ -483,13 +537,11 @@ If exact live prices are unavailable, clearly label estimates as approximate.
 """
 
     try:
-        response = _require_llm().invoke(
-            [
-                SystemMessage(content="You are a practical travel budget analyst."),
-                HumanMessage(content=prompt),
-            ]
+        budget_results = _invoke_chat(
+            "You are a practical travel budget analyst.",
+            prompt,
+            max_prompt_chars=7000,
         )
-        budget_results = response.content
     except Exception as exc:
         budget_results = f"Budget analysis unavailable: {exc}"
 
@@ -508,35 +560,33 @@ def itinerary_agent(state: TravelState):
 Create a complete travel itinerary.
 
 User Query:
-{state['user_query']}
+{_truncate_prompt(state['user_query'], 1200)}
 
 Trip Constraints:
-{state.get('trip_constraints', {})}
+{_truncate_prompt(_compact_constraints(state.get('trip_constraints', {})), 800)}
 
 Flight Results:
-{state.get('flight_results', '')}
+{_truncate_prompt(state.get('flight_results', ''), 1400)}
 
 Hotel Results:
-{state.get('hotel_results', '')}
+{_truncate_prompt(state.get('hotel_results', ''), 2200)}
 
 Weather Results:
-{state.get('weather_results', '')}
+{_truncate_prompt(state.get('weather_results', ''), 1200)}
 
 Budget Results:
-{state.get('budget_results', '')}
+{_truncate_prompt(state.get('budget_results', ''), 2200)}
 
 Make the itinerary practical, budget-aware, and easy to follow.
 Create a clear draft that is ready for human review.
 """
 
     try:
-        response = _require_llm().invoke(
-            [
-                SystemMessage(content="You are an expert travel planner."),
-                HumanMessage(content=prompt),
-            ]
+        itinerary = _invoke_chat(
+            "You are an expert travel planner.",
+            prompt,
+            max_prompt_chars=7000,
         )
-        itinerary = response.content
     except Exception as exc:
         itinerary = f"Draft itinerary unavailable: {exc}"
 
@@ -603,25 +653,25 @@ Human Review:
 {review_instruction}
 
 User Request:
-{state['user_query']}
+{_truncate_prompt(state['user_query'], 1200)}
 
 Supervisor Constraints:
-{state.get('trip_constraints', {})}
+{_truncate_prompt(_compact_constraints(state.get('trip_constraints', {})), 800)}
 
 Flights:
-{state.get('flight_results', '')}
+{_truncate_prompt(state.get('flight_results', ''), 1400)}
 
 Hotels:
-{state.get('hotel_results', '')}
+{_truncate_prompt(state.get('hotel_results', ''), 2200)}
 
 Weather:
-{state.get('weather_results', '')}
+{_truncate_prompt(state.get('weather_results', ''), 1200)}
 
 Budget Analysis:
-{state.get('budget_results', '')}
+{_truncate_prompt(state.get('budget_results', ''), 2200)}
 
 Draft Itinerary:
-{state.get('itinerary', '')}
+{_truncate_prompt(state.get('itinerary', ''), 3500)}
 
 Format the final answer beautifully using these sections:
 1. Trip Summary
@@ -641,15 +691,11 @@ Important:
 """
 
     try:
-        response = _require_llm().invoke(
-            [
-                SystemMessage(
-                    content="You are a professional AI travel booking assistant."
-                ),
-                HumanMessage(content=final_prompt),
-            ]
+        final_response = _invoke_chat(
+            "You are a professional AI travel booking assistant.",
+            final_prompt,
+            max_prompt_chars=7000,
         )
-        final_response = response.content
     except Exception as exc:
         final_response = f"Final travel plan unavailable: {exc}"
 
