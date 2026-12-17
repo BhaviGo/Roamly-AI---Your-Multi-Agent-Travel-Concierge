@@ -52,6 +52,7 @@ all coordinated through a LangGraph workflow.
 Before running the project locally, make sure you have:
 
 - Python 3.10 or newer installed
+- [uv](https://docs.astral.sh/uv/) installed and available on PATH
 - PostgreSQL running and accessible
 - API keys for:
   - Groq
@@ -67,7 +68,7 @@ DATABASE_URL=postgresql://user:password@localhost:5432/travel_db
 GROQ_API_KEY=your_groq_api_key
 AVIATIONSTACK_API_KEY=your_aviationstack_api_key
 TAVILY_API_KEY=your_tavily_api_key
-DEFAULT_ORIGIN_IATA=DAC
+DEFAULT_ORIGIN_IATA=DEL
 ```
 
 ## Installation
